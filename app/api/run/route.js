@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { tokenize, formatLexResult } from "../../../lib/compiler/lexer.js";
 import { spawn } from "child_process";
 import fs from "fs/promises";
 import os from "os";
@@ -59,6 +60,8 @@ function runCommand(cmd, args, { cwd, input = "", timeout = TIMEOUT_MS }) {
 export async function POST(req) {
   const { language, code, stdin = "" } = await req.json();
 
+  const lexResult = tokenize(code, language);
+
   if (!["c", "cpp", "java"].includes(language)) {
     return NextResponse.json({ output: "Unsupported language" }, { status: 400 });
   }
@@ -115,7 +118,7 @@ export async function POST(req) {
   return NextResponse.json({
     output,
     phases: {
-      tokens: "Lexer ekhono baki",
+      tokens: formatLexResult(lexResult),
       parse: "Parser ekhono baki",
       ast: "AST ekhono baki",
       symbols: "Symbol table ekhono baki",

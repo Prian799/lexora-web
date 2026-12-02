@@ -47,11 +47,11 @@ export default function Home() {
         <select
           value={language}
           onChange={(e) => changeLanguage(e.target.value)}
-          className="border rounded px-2 py-1 text-black"
-        >
-          <option value="c">C</option>
-          <option value="cpp">C++</option>
-          <option value="java">Java</option>
+          className="border rounded px-2 py-1 bg-white text-black"
+>
+          <option value="c" className="text-black bg-white">C</option>
+          <option value="cpp" className="text-black bg-white">C++</option>
+          <option value="java" className="text-black bg-white">Java</option>
         </select>
         <button
           onClick={runCode}
@@ -70,7 +70,7 @@ export default function Home() {
           <textarea
             value={stdin}
             onChange={(e) => setStdin(e.target.value)}
-            className="w-full h-28 border rounded p-2 text-black"
+            className="w-full h-28 border rounded p-2 bg-white text-black"
           />
         </div>
         <div>
