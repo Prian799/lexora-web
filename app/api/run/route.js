@@ -1,16 +1,19 @@
 import { NextResponse } from "next/server";
-import { tokenize, formatLexResult } from "../../../lib/compiler/lexer.js";
 import { spawn } from "child_process";
 import fs from "fs/promises";
 import os from "os";
 import path from "path";
+import { tokenize, formatLexResult } from "../../../lib/compiler/lexer.js";
+import { parseProgram, printAST, formatSyntax } from "../../../lib/compiler/parser.js";
+import { formatSymbolTable } from "../../../lib/compiler/symbolTable.js";
+import { analyze, parseCompilerDiagnostics, formatSemantic } from "../../../lib/compiler/semantic.js";
+import { generateTAC } from "../../../lib/compiler/tac.js";
 
 export const runtime = "nodejs";
 
 const TIMEOUT_MS = 5000;
-const MAX_OUTPUT = 100 * 1024; // 100 KB
+const MAX_OUTPUT = 100 * 1024;
 
-// Ekta command chalay, stdout/stderr/exit code ferot dey
 function runCommand(cmd, args, { cwd, input = "", timeout = TIMEOUT_MS }) {
   return new Promise((resolve) => {
     let stdout = "";
@@ -29,12 +32,8 @@ function runCommand(cmd, args, { cwd, input = "", timeout = TIMEOUT_MS }) {
       child.kill("SIGKILL");
     }, timeout);
 
-    child.stdout.on("data", (d) => {
-      if (stdout.length < MAX_OUTPUT) stdout += d.toString();
-    });
-    child.stderr.on("data", (d) => {
-      if (stderr.length < MAX_OUTPUT) stderr += d.toString();
-    });
+    child.stdout.on("data", (d) => { if (stdout.length < MAX_OUTPUT) stdout += d.toString(); });
+    child.stderr.on("data", (d) => { if (stderr.length < MAX_OUTPUT) stderr += d.toString(); });
 
     child.on("error", (e) => {
       clearTimeout(timer);
@@ -51,24 +50,57 @@ function runCommand(cmd, args, { cwd, input = "", timeout = TIMEOUT_MS }) {
       resolve({ stdout, stderr, code, timedOut });
     });
 
-    child.stdin.on("error", () => {}); // program stdin na porle crash na hoy
+    child.stdin.on("error", () => {});
     child.stdin.write(input);
     child.stdin.end();
   });
 }
 
+// assembly theke directive line bad diye clean kora
+function cleanAsm(text) {
+  return text
+    .split("\n")
+    .filter((l) => !/^\s+\.(?!string|ascii|long|quad|zero|byte|value|double|float)\w+/.test(l))
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 export async function POST(req) {
   const { language, code, stdin = "" } = await req.json();
-
-  const lexResult = tokenize(code, language);
 
   if (!["c", "cpp", "java"].includes(language)) {
     return NextResponse.json({ output: "Unsupported language" }, { status: 400 });
   }
 
+  // ===== Phase 1-4: amader nijer compiler front-end =====
+  const lex = tokenize(code, language);
+  const parsed = parseProgram(lex.tokens, language);
+  const syntaxOk = parsed.errors.length === 0;
+
+  const phases = {
+    tokens: formatLexResult(lex),
+    parse: formatSyntax(parsed),
+    ast: (syntaxOk ? "" : "(Partial AST: syntax errors ache)\n\n") + printAST(parsed.ast),
+  };
+
+  let sem = null;
+  let ownTac = "";
+  if (syntaxOk) {
+    sem = analyze(parsed.ast, language);
+    phases.symbols = formatSymbolTable(sem.table);
+    ownTac = generateTAC(parsed.ast);
+  } else {
+    phases.symbols = "Skipped: age syntax error fix koro (2. Syntax tab dekho).";
+    ownTac = "Skipped: age syntax error fix koro (2. Syntax tab dekho).";
+  }
+
+  // ===== Real compile + run =====
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "compiler-"));
   const isWin = process.platform === "win32";
   let output = "";
+  let compilerDiags = [];
+  let backendIR = "";
 
   try {
     let compile;
@@ -77,28 +109,37 @@ export async function POST(req) {
 
     if (language === "c" || language === "cpp") {
       const file = language === "c" ? "main.c" : "main.cpp";
+      const cc = language === "c" ? "gcc" : "g++";
       const exe = isWin ? "main.exe" : "main";
       await fs.writeFile(path.join(dir, file), code);
 
-      compile = await runCommand(language === "c" ? "gcc" : "g++", [file, "-o", exe], {
-        cwd: dir,
-        timeout: 15000,
-      });
+      compile = await runCommand(cc, [file, "-Wall", "-o", exe, "-lm"], { cwd: dir, timeout: 15000 });
       runCmd = path.join(dir, exe);
       runArgs = [];
+
+      if (compile.code === 0) {
+        const s = await runCommand(cc, ["-S", "-O0", file, "-o", "main.s"], { cwd: dir, timeout: 15000 });
+        if (s.code === 0) {
+          const asm = await fs.readFile(path.join(dir, "main.s"), "utf8");
+          backendIR = `==== Real compiler output: assembly (${cc} -S) ====\n` + cleanAsm(asm);
+        }
+      }
     } else {
-      // Java: public class-er naam file-er naam-er sathe mile thakte hobe
       const match = code.match(/public\s+class\s+(\w+)/);
       const className = match ? match[1] : "Main";
       await fs.writeFile(path.join(dir, `${className}.java`), code);
 
-      compile = await runCommand("javac", [`${className}.java`], {
-        cwd: dir,
-        timeout: 15000,
-      });
+      compile = await runCommand("javac", ["-Xlint", `${className}.java`], { cwd: dir, timeout: 15000 });
       runCmd = "java";
       runArgs = ["-cp", dir, className];
+
+      if (compile.code === 0) {
+        const jp = await runCommand("javap", ["-c", "-p", "-cp", dir, className], { cwd: dir, timeout: 15000 });
+        backendIR = "==== Real compiler output: JVM bytecode (javap -c) ====\n" + (jp.stdout || jp.stderr);
+      }
     }
+
+    compilerDiags = parseCompilerDiagnostics(compile.stderr);
 
     if (compile.code !== 0) {
       output = "Compilation Error:\n" + (compile.stderr || compile.stdout);
@@ -115,15 +156,11 @@ export async function POST(req) {
     await fs.rm(dir, { recursive: true, force: true });
   }
 
-  return NextResponse.json({
-    output,
-    phases: {
-      tokens: formatLexResult(lexResult),
-      parse: "Parser ekhono baki",
-      ast: "AST ekhono baki",
-      symbols: "Symbol table ekhono baki",
-      semantic: "Semantic ekhono baki",
-      tac: "TAC ekhono baki",
-    },
-  });
+  phases.semantic = formatSemantic(sem ? sem.diags : [], compilerDiags, syntaxOk);
+  phases.tac =
+    "==== Three Address Code (generated by our compiler) ====\n" +
+    ownTac +
+    (backendIR ? "\n\n" + backendIR : "");
+
+  return NextResponse.json({ output, phases });
 }
