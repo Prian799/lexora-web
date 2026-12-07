@@ -12,7 +12,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata = {
-  title: "Mini Online Compiler",
+  title: "LEXORA",
   description: "Write, run, and inspect C, C++, and Java through compiler phases.",
 };
 

@@ -20,8 +20,9 @@ function findErrorPhase(data) {
   return null;
 }
 
-export default function PhaseTabs({ data }) {
+export default function PhaseTabs({ data, busy = false }) {
   const [active, setActive] = useState("tokens");
+  const errorPhase = findErrorPhase(data);
 
   // On a new result: open the error tab if there is one, otherwise the first tab
   useEffect(() => {
@@ -30,23 +31,42 @@ export default function PhaseTabs({ data }) {
   }, [data]);
 
   const content = data?.[active];
+  const activeLabel = PHASES.find((p) => p.key === active)?.label ?? "";
+
+  let statusText = "Ready";
+  let statusClass = "phase-status";
+  if (busy) {
+    statusText = "Running...";
+    statusClass += " is-run";
+  } else if (errorPhase) {
+    const errLabel = PHASES.find((p) => p.key === errorPhase)?.label;
+    statusText = `Error in ${errLabel}`;
+    statusClass += " is-error";
+  } else if (data) {
+    statusText = "No errors";
+  }
 
   return (
-    <div className="mt-4">
-      <div className="flex gap-2 flex-wrap">
+    <section className="phase-card" aria-label="Compiler phases">
+      <div className="phase-head">
+        <h2>Compiler Phases</h2>
+        <span className={statusClass} role="status">
+          {statusText}
+        </span>
+      </div>
+
+      <div className="phase-pills" role="tablist" aria-label="Compiler phases">
         {PHASES.map((p) => {
-          const hasError = findErrorPhase(data) === p.key;
+          const hasError = errorPhase === p.key;
+          const isActive = active === p.key;
           return (
             <button
               key={p.key}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
               onClick={() => setActive(p.key)}
-              className={`px-3 py-1 rounded ${
-                active === p.key
-                  ? "bg-blue-600 text-white"
-                  : hasError
-                  ? "bg-red-200 text-red-900"
-                  : "bg-gray-200 text-black"
-              }`}
+              className={`phase-pill${isActive ? " active" : ""}${hasError ? " has-error" : ""}`}
             >
               {p.label}
               {hasError ? " ⚠" : ""}
@@ -54,13 +74,18 @@ export default function PhaseTabs({ data }) {
           );
         })}
       </div>
-      <pre className="mt-2 p-3 bg-gray-900 text-green-300 rounded min-h-[150px] overflow-auto">
+
+      <pre
+        className={`phase-body${content ? "" : " phase-ready"}`}
+        role="tabpanel"
+        aria-label={activeLabel}
+      >
         {content
           ? typeof content === "string"
             ? content
             : JSON.stringify(content, null, 2)
-          : "No output yet. Click Run."}
+          : "No output yet. Click Run Code (Ctrl + Enter)."}
       </pre>
-    </div>
+    </section>
   );
 }

@@ -84,7 +84,7 @@ export default function Home() {
               <path d="M9 2.5 4.5 7 9 11.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
           </span>
-          <span>Mini Online Compiler</span>
+          <span>LEXORA</span>
           <span className="ver">v1.0</span>
         </div>
 
