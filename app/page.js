@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import CodeEditor from "../components/CodeEditor";
 import PhaseTabs from "../components/PhaseTabs";
 
@@ -9,34 +9,11 @@ const TEMPLATES = {
   java: `public class Main {\n    public static void main(String[] args) {\n        System.out.println("Hello, World!");\n    }\n}\n`,
 };
 
-const EXAMPLES = {
-  c: {
-    "Hello World": TEMPLATES.c,
-    "Valid: arithmetic": `#include <stdio.h>\n\nint main() {\n    int a = 5;\n    int b = 10;\n    int c = a + b * 2;\n    printf("%d\\n", c);\n    return 0;\n}\n`,
-    "Error: undeclared": `#include <stdio.h>\n\nint main() {\n    x = 5;\n    return 0;\n}\n`,
-    "Error: redeclaration": `int main() {\n    int a = 1;\n    int a = 2;\n    return 0;\n}\n`,
-    "Error: scope": `int main() {\n    {\n        int y = 1;\n    }\n    y = 2;\n    return 0;\n}\n`,
-    "Error: type mismatch": `int main() {\n    int n = "hello";\n    return 0;\n}\n`,
-    "Error: syntax": `#include <stdio.h>\n\nint main() {\n    printf("hi")\n    return 0;\n}\n`,
-    "Error: lexical": `int main() {\n    int x = 5 @ 3;\n    return 0;\n}\n`,
-  },
-  cpp: {
-    "Hello World": TEMPLATES.cpp,
-    "Valid: loop": `#include <iostream>\nusing namespace std;\n\nint main() {\n    int sum = 0;\n    for (int i = 1; i <= 5; i++) {\n        sum = sum + i;\n    }\n    cout << sum << endl;\n    return 0;\n}\n`,
-    "Error: undeclared": `#include <iostream>\nusing namespace std;\n\nint main() {\n    x = 5;\n    return 0;\n}\n`,
-    "Error: redeclaration": `int main() {\n    int a = 1;\n    int a = 2;\n    return 0;\n}\n`,
-    "Error: syntax": `#include <iostream>\nusing namespace std;\n\nint main() {\n    int a = 5\n    cout << a;\n    return 0;\n}\n`,
-    "Error: lexical": `int main() {\n    int x = 5 @ 3;\n    return 0;\n}\n`,
-  },
-  java: {
-    "Hello World": TEMPLATES.java,
-    "Valid: loop": `public class Main {\n    public static void main(String[] args) {\n        int sum = 0;\n        for (int i = 1; i <= 5; i++) {\n            sum = sum + i;\n        }\n        System.out.println(sum);\n    }\n}\n`,
-    "Error: undeclared": `public class Main {\n    public static void main(String[] args) {\n        x = 5;\n    }\n}\n`,
-    "Error: type mismatch": `public class Main {\n    public static void main(String[] args) {\n        boolean b = 5;\n    }\n}\n`,
-    "Error: syntax": `public class Main {\n    public static void main(String[] args) {\n        int a = 5\n        System.out.println(a);\n    }\n}\n`,
-    "Error: lexical": `public class Main {\n    public static void main(String[] args) {\n        int x = 5 @ 3;\n    }\n}\n`,
-  },
-};
+const LANGUAGES = [
+  { id: "c", label: "C" },
+  { id: "cpp", label: "C++" },
+  { id: "java", label: "Java" },
+];
 
 export default function Home() {
   const [language, setLanguage] = useState("c");
@@ -45,15 +22,21 @@ export default function Home() {
   const [output, setOutput] = useState("");
   const [phases, setPhases] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [panelOpen, setPanelOpen] = useState(true);
+  const [elapsed, setElapsed] = useState(null);
+  const [langOpen, setLangOpen] = useState(false);
+  const langRef = useRef(null);
 
   function changeLanguage(lang) {
     setLanguage(lang);
     setCode(TEMPLATES[lang]);
+    setLangOpen(false);
   }
 
-  async function runCode() {
+  const runCode = useCallback(async () => {
     setLoading(true);
     setOutput("Running...");
+    const started = performance.now();
     try {
       const res = await fetch("/api/run", {
         method: "POST",
@@ -66,67 +49,155 @@ export default function Home() {
     } catch (e) {
       setOutput("Error: " + e.message);
     }
+    setElapsed(performance.now() - started);
     setLoading(false);
-  }
+  }, [language, code, stdin]);
+
+  useEffect(() => {
+    function onKey(e) {
+      if (loading) return;
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+        e.preventDefault();
+        runCode();
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [loading, runCode]);
+
+  useEffect(() => {
+    function onDoc(e) {
+      if (!langRef.current?.contains(e.target)) setLangOpen(false);
+    }
+    document.addEventListener("mousedown", onDoc);
+    return () => document.removeEventListener("mousedown", onDoc);
+  }, []);
+
+  const langLabel = LANGUAGES.find((item) => item.id === language)?.label ?? "C";
 
   return (
-    <main className="p-4 max-w-6xl mx-auto">
-      <div className="flex items-center gap-3 mb-3 flex-wrap">
-        <h1 className="text-xl font-bold">Mini Online Compiler</h1>
-
-        <select
-          value={language}
-          onChange={(e) => changeLanguage(e.target.value)}
-          className="border rounded px-2 py-1 bg-white text-black"
-        >
-          <option value="c" className="text-black bg-white">C</option>
-          <option value="cpp" className="text-black bg-white">C++</option>
-          <option value="java" className="text-black bg-white">Java</option>
-        </select>
-
-        <select
-          value=""
-          onChange={(e) => {
-            const ex = EXAMPLES[language]?.[e.target.value];
-            if (ex) setCode(ex);
-          }}
-          className="border rounded px-2 py-1 bg-white text-black"
-        >
-          <option value="" className="text-black bg-white">Examples...</option>
-          {Object.keys(EXAMPLES[language] || {}).map((k) => (
-            <option key={k} value={k} className="text-black bg-white">
-              {k}
-            </option>
-          ))}
-        </select>
-
-        <button
-          onClick={runCode}
-          disabled={loading}
-          className="bg-green-600 text-white px-4 py-1 rounded disabled:opacity-50"
-        >
-          {loading ? "Running..." : "Run"}
-        </button>
-      </div>
-
-      <CodeEditor language={language} value={code} onChange={setCode} />
-
-      <div className="grid md:grid-cols-2 gap-3 mt-3">
-        <div>
-          <h2 className="font-semibold">Input (stdin)</h2>
-          <textarea
-            value={stdin}
-            onChange={(e) => setStdin(e.target.value)}
-            className="w-full h-28 border rounded p-2 bg-white text-black"
-          />
+    <main className="app-shell">
+      <header className="topbar">
+        <div className="brand">
+          <span className="brand-mark" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+              <path d="M9 2.5 4.5 7 9 11.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </span>
+          <span>Mini Online Compiler</span>
+          <span className="ver">v1.0</span>
         </div>
-        <div>
-          <h2 className="font-semibold">Output</h2>
-          <pre className="h-28 p-2 bg-black text-white rounded overflow-auto">{output}</pre>
-        </div>
-      </div>
 
-      <PhaseTabs data={phases} />
+        <div className="topbar-actions">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={panelOpen}
+            aria-controls="side-panel"
+            aria-label={panelOpen ? "Right panel on" : "Right panel off"}
+            title="Input, output, and compiler phases"
+            className={`panel-switch ${panelOpen ? "is-on" : "is-off"}`}
+            onClick={() => setPanelOpen((open) => !open)}
+          >
+            <span className="panel-switch-label">{panelOpen ? "On" : "Off"}</span>
+            <span className="panel-switch-knob" aria-hidden="true" />
+          </button>
+
+          <div className="lang-wrap" ref={langRef}>
+            <button
+              type="button"
+              className="lang-btn"
+              aria-haspopup="listbox"
+              aria-expanded={langOpen}
+              onClick={() => setLangOpen((open) => !open)}
+            >
+              {langLabel}
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                <path d="M2.5 4.5 6 8l3.5-3.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
+            {langOpen && (
+              <div className="lang-menu" role="listbox" aria-label="Language">
+                {LANGUAGES.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="option"
+                    aria-selected={language === item.id}
+                    aria-current={language === item.id}
+                    onClick={() => changeLanguage(item.id)}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            className="run-btn"
+            onClick={runCode}
+            disabled={loading}
+            aria-keyshortcuts="Control+Enter"
+          >
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+              <path d="M3 1.8v8.4c0 .6.7 1 1.2.6l6.2-4.2c.5-.3.5-.9 0-1.2L4.2 1.2C3.7.8 3 1.2 3 1.8Z" />
+            </svg>
+            {loading ? "Running" : "Run Code"}
+            <kbd>Ctrl + Enter</kbd>
+          </button>
+        </div>
+      </header>
+
+      <div className={`workspace ${panelOpen ? "panel-on" : "panel-off"}`}>
+        <section className="editor-pane">
+          <CodeEditor language={language} value={code} onChange={setCode} />
+        </section>
+
+        <aside
+          id="side-panel"
+          className="side-pane"
+          aria-hidden={!panelOpen}
+          inert={!panelOpen ? true : undefined}
+        >
+          <div className="side-pane-inner">
+            <div className="io-grid">
+              <div className="io-card">
+                <div className="io-head">
+                  <span>Input (stdin)</span>
+                  <button
+                    type="button"
+                    className="linkish"
+                    onClick={() => setStdin("")}
+                    disabled={!stdin}
+                  >
+                    Clear
+                  </button>
+                </div>
+                <textarea
+                  value={stdin}
+                  onChange={(e) => setStdin(e.target.value)}
+                  placeholder="> Enter stdin values..."
+                  spellCheck={false}
+                  aria-label="Input (stdin)"
+                />
+              </div>
+              <div className="io-card">
+                <div className="io-head">
+                  <span>Output (stdout)</span>
+                  {elapsed != null && !loading && (
+                    <span className="time-badge">{(elapsed / 1000).toFixed(2)}s</span>
+                  )}
+                </div>
+                <pre className={!output ? "is-empty" : undefined}>{output}</pre>
+              </div>
+            </div>
+
+            <PhaseTabs data={phases} busy={loading} />
+          </div>
+        </aside>
+      </div>
     </main>
   );
 }
