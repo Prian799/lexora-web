@@ -845,6 +845,7 @@ button {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  flex-shrink: 0;
 }
 
 .pv-table-box {
@@ -852,6 +853,7 @@ button {
   border: 1px solid var(--border-subtle);
   border-radius: 10px;
   overflow-x: auto;
+  flex-shrink: 0;
 }
 
 .pv-table {
@@ -1004,7 +1006,8 @@ button {
   background: var(--bg-inset);
   border: 1px solid var(--border-subtle);
   border-radius: 10px;
-  overflow: hidden;
+  overflow: visible;
+  flex-shrink: 0;
   font-family: var(--font-mono), monospace;
   font-size: 12px;
 }
@@ -1015,6 +1018,7 @@ button {
   justify-content: space-between;
   background: rgba(22, 28, 41, 0.9);
   border-bottom: 1px solid var(--border-subtle);
+  border-radius: 10px 10px 0 0;
   padding: 8px 12px;
   color: var(--text-primary);
   font-weight: 600;
